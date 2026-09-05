@@ -403,16 +403,26 @@ registered a task under a custom name yourself, nothing will clean it up.
 
 ### The log file does not exist
 
-The directory is created at startup, so an empty `logs\` folder means the process
-never got that far — check that the binary runs at all, and look at console output.
-If `logging.file_path` is set to a path the account cannot write, logging fails
-while the command still runs.
+The log is not in `logs\` itself any more — it is in a day directory under it, so
+look in `logs\<yyyy-MM-dd>\`. A `logs\` folder with no day directory at all means
+the process never got that far: check that the binary runs, and look at console
+output. If `logging.file_path` is set to a path the account cannot write, logging
+fails while the command still runs.
+
+### A script or collector suddenly finds no logs
+
+A glob written against the log root, such as
+`C:\ProgramData\ManagedEncryption\logs\*.log`, now matches nothing. Add the day
+segment: `C:\ProgramData\ManagedEncryption\logs\*\crypt-escrow.log`.
 
 ### Too many log files
 
-Retention keeps `retained_days` rolled files, default 30. If you have far more, check
-whether `file_path` contains a date — a date in the base filename gives every day a
-distinct file set and retention deletes nothing. Use a static filename.
+Retention deletes day directories older than `retained_days`, default 30, and also
+sweeps loose `*.log` files left in the log root by the previous flat layout. If a
+machine still has far more than the window allows, check whether `file_path` points
+somewhere the account cannot delete from — retention is best-effort and swallows
+every failure so that it can never stop an escrow. A directory whose name does not
+parse as `yyyy-MM-dd` is skipped by design and will accumulate.
 
 ### Nothing at Debug level
 

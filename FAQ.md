@@ -174,6 +174,9 @@ give the second one a separate schedule with `--force` if you need both reliably
 
 ### Where are the logs?
 
-`C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log`, rolled daily, 30 files
-kept. `--verbose` raises verbosity for one run; `logging.level` sets it permanently.
-[Logging](Logging) shows what success and each failure mode look like.
+Under a directory named for the day:
+`C:\ProgramData\ManagedEncryption\logs\<yyyy-MM-dd>\crypt-escrow.log`, with the
+structured `events.jsonl` stream beside it. Every run that day appends to both. Day
+directories older than 30 days are deleted whole; `logging.retained_days` sets the
+window. `--verbose` raises verbosity for one run; `logging.level` sets it
+permanently. [Logging](Logging) shows what success and each failure mode look like.

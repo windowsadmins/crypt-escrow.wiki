@@ -18,6 +18,7 @@ There are five source files that matter, plus five commands that orchestrate the
 | `CryptServerClient` | HTTP to Crypt Server; auth; retries; response models |
 | `CredentialManager` | Read a generic Credential Manager secret (`advapi32!CredReadW`) |
 | `LevelNameEnricher` | Supply the padded level names used in the file log format |
+| `EventJsonFormatter` | Render each event as one JSON line for `events.jsonl` |
 
 Both `BitLockerService` and `DeviceInfoService` shell out to `powershell.exe`
 rather than using `System.Management` in-process. That is deliberate: the trimmed
@@ -91,7 +92,12 @@ Everything the tool owns is under `C:\ProgramData\ManagedEncryption\`.
 | `config.yaml` | installer postinstall, `config set` | Settings. Absent by default; absence is not an error. |
 | `escrow.marker` | `escrow`, `rotate` | The GUID of the last successfully escrowed protector. Plain text, one line. **No key material.** |
 | `last_escrow.txt` | `escrow`, `rotate` | UTC timestamp of the last successful escrow, ISO 8601 round-trip format. |
-| `logs\crypt-escrow.log` | every run | Rolled daily, 30 files kept by default. See [Logging](Logging). |
+| `logs\<yyyy-MM-dd>\crypt-escrow.log` | every run | The day's rendered log. Every run that day appends to it. |
+| `logs\<yyyy-MM-dd>\events.jsonl` | every run | The day's structured event stream, one JSON object per line. |
+
+Retention deletes whole day directories older than 30 days by default, and sweeps
+any loose `*.log` left in `logs\` by the previous flat layout. See
+[Logging](Logging).
 
 The marker and the timestamp are what make the interval gate cheap: a run inside
 the window costs a file read and nothing else.
@@ -161,10 +167,12 @@ Full endpoint and payload detail is in [Server API](Server-API).
 
 ## Logging pipeline
 
-Serilog, two sinks, configured in two phases. Phase one is console-only, before the
-config file has been read, so a failure to load config is still visible. Phase two
-adds the rolling file sink at the resolved level and path. See
-[Logging](Logging).
+Serilog, configured in two phases. Phase one is console-only, before the config file
+has been read, so a failure to load config is still visible. Phase two resolves the
+day directory, runs retention over the log root, and adds two file sinks at the
+resolved level: the rendered `crypt-escrow.log` and the `events.jsonl` stream
+written by `EventJsonFormatter`. Serilog's own rolling is off on both — the day is
+the directory. See [Logging](Logging).
 
 ## Test seams
 

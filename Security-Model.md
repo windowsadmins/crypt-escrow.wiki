@@ -39,7 +39,8 @@ Everything the tool owns lives in `C:\ProgramData\ManagedEncryption\`.
 | `escrow.marker` | No | The GUID of the last escrowed protector. A GUID, not a key. |
 | `last_escrow.txt` | No | UTC timestamp of the last successful escrow. |
 | `config.yaml` | **Possibly** | If you configure `auth.api_key` here, the key is in cleartext in this file. |
-| `logs\crypt-escrow.log` | No | Recovery passwords are never logged, at any level. |
+| `logs\<yyyy-MM-dd>\crypt-escrow.log` | No | Recovery passwords are never logged, at any level. |
+| `logs\<yyyy-MM-dd>\events.jsonl` | No | Carries the same rendered messages as the day log, and no more. |
 
 **The recovery password itself is never written to disk by this tool.** It is read
 from BitLocker into memory, form-encoded, sent, and dropped when the process exits.

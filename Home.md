@@ -65,7 +65,7 @@ managed device those first two steps are usually done by policy instead — see
 | [Architecture](Architecture) | Components, run order, state on disk, what talks to what |
 | [Server API](Server-API) | The exact Crypt Server contract: endpoints, fields, auth, TLS, retries |
 | [Security Model](Security-Model) | What leaves the machine, what is stored where, privilege, protecting the server |
-| [Logging](Logging) | Log path, levels, rotation, what success and failure look like |
+| [Logging](Logging) | Day directories, the `events.jsonl` stream, levels, retention, what success and failure look like |
 | [Coming From Crypt2](Coming-From-Crypt2) | FileVault → BitLocker concept mapping for Mac admins |
 | [Troubleshooting](Troubleshooting) | Symptom → cause → fix, grounded in the failure paths in the code |
 | [Development](Development) | Repo layout, build, tests, how a release is cut |

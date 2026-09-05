@@ -168,7 +168,7 @@ if ($LASTEXITCODE -in @(0, 10)) { exit 0 } else { exit $LASTEXITCODE }
 |---|---|---|
 | Task last result | `Get-ScheduledTaskInfo` | `0` or `10` |
 | Last escrow time | `C:\ProgramData\ManagedEncryption\last_escrow.txt` | Within a small multiple of your interval |
-| Escrow success line | Log file | `Key escrowed successfully` |
+| Escrow success line | `logs\<yyyy-MM-dd>\crypt-escrow.log` | `Key escrowed successfully` |
 | Fleet coverage | Crypt Server | A record per active serial |
 
 The most useful fleet-level check is not on the client at all: compare the set of

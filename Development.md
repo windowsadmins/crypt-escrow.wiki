@@ -30,6 +30,7 @@ src/CryptEscrow/
     CryptServerClient.cs         HTTP, auth, retries, response models
     CredentialManager.cs         CredReadW wrapper
     LevelNameEnricher.cs         padded level names for the file log
+    EventJsonFormatter.cs        one JSON object per line for events.jsonl
 
 tests/CryptEscrow.Tests/         xUnit suite
 build/msi/                       WiX 6 project and .wxs
@@ -145,7 +146,7 @@ network access. Coverage areas:
 | `Services/GetClientCertificateTests.cs` | mTLS strategy ordering and short-circuits |
 | `Services/CredentialManagerTests.cs` | Credential Manager read round-trip |
 | `Services/RegistryValueConversionTests.cs` | `REG_SZ` / `REG_DWORD` / `REG_QWORD` conversion |
-| `LoggingConfigurationTests.cs` | Log path resolution, level parsing, verbose interaction |
+| `LoggingConfigurationTests.cs` | Day-directory path resolution, retention sweep, level parsing, verbose interaction |
 
 Fixtures under `tests/CryptEscrow.Tests/Fixtures/` provide a temp config file, a
 temp `HKCU` registry key, an environment snapshot that restores variables after each
@@ -269,7 +270,8 @@ changes here need testing through `build.ps1 -Msi`.
 - **Config resolution is uniform.** New settings follow the same
   env → registry → YAML helper pattern so Intune CSP delivery works for free.
 - **XML doc comments carry the history.** Several of them record the bug that
-  motivated the current shape (log filename retention, the `file_path` binding, the
+  motivated the current shape (the dated-filename retention failure, the `file_path`
+  binding, the
   `REG_DWORD` cast). Keep that context when you edit the code around them.
 - **Do not put explanatory comments inside code blocks in documentation.** Prose goes
   above the block.

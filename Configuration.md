@@ -72,8 +72,15 @@ rely on them for enforcement.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `level` | string | `INFO` | `VERBOSE`, `DEBUG`, `INFO`/`INFORMATION`, `WARN`/`WARNING`, `ERROR`, `FATAL`. Case-insensitive. An unrecognised value silently becomes `INFO`. |
-| `file_path` | string | `C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log` | Full path to the log file. |
-| `retained_days` | int | `30` | Number of rolled files kept. |
+| `file_path` | string | `C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log` | Full path to a log file. Only its directory and file name are used: the directory becomes the log root, and the file name is written inside a `yyyy-MM-dd` day directory under it. |
+| `retained_days` | int | `30` | Days of day directories kept. Older ones are deleted whole. |
+
+`file_path` keeps its old spelling for compatibility with existing configs and with
+the installer, but the file no longer sits where the value literally points.
+`C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log` resolves to
+`C:\ProgramData\ManagedEncryption\logs\2026-04-11\crypt-escrow.log`, with
+`events.jsonl` beside it. Do not put a date in the value — the day directory already
+supplies one. See [Logging](Logging).
 
 ## Worked example
 

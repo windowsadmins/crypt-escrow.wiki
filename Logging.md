@@ -2,27 +2,62 @@
 
 ## Location
 
-Default: `C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log`
+Each run writes into a directory named for the day, under a log root:
 
-Override with `logging.file_path` in `config.yaml`. There is no environment variable
-or registry value for the log path. The parent directory is created at startup if it
-does not exist.
+```text
+C:\ProgramData\ManagedEncryption\logs\2026-04-11\crypt-escrow.log
+C:\ProgramData\ManagedEncryption\logs\2026-04-11\events.jsonl
+```
 
-The base filename is static on purpose. An earlier version put the date in the
-filename, which Serilog then appended *its own* date to — producing names like
-`CryptEscrow_2026030220260302.log` and, worse, giving every day a different base
-name, so the retention limit only ever saw a set of one file and deleted nothing.
-One machine accumulated 179 daily files against a limit of 30. If you set
-`file_path`, do not put a date in it.
+The day directory is the unit of a session. This tool runs at boot and on every
+escrow, far too often to justify a directory per run, so every run on a given day
+appends to that day's pair of files. Runs are told apart by the `pid` and
+`invocation_id` fields of the event stream.
 
-## Rolling and retention
+| Item | Value |
+|---|---|
+| Log root (default) | `C:\ProgramData\ManagedEncryption\logs` |
+| Day directory | The run's local start date, `yyyy-MM-dd` |
+| Human-readable log | `crypt-escrow.log` |
+| Structured event stream | `events.jsonl` |
+
+`logging.file_path` in `config.yaml` overrides this. It is still given as a full
+path to a file, but only its directory and its file name are used: the directory
+becomes the log root and the file name is placed inside the day directory. So
+`D:\logs\crypt.log` produces `D:\logs\2026-04-11\crypt.log`, with
+`events.jsonl` beside it. There is no environment variable or registry value for
+the log path. The day directory is created at startup if it does not exist.
+
+Do not put a date in `file_path`. The day already lives in the directory name, and
+an earlier version that dated the file name is exactly what broke retention: Serilog
+appended *its own* date on top, producing names like
+`CryptEscrow_2026030220260302.log`, and because every day produced a different base
+name the retention limit only ever saw a set of one file and deleted nothing. One
+machine accumulated 179 daily files against a limit of 30.
+
+## Retention
+
+Serilog's own rolling is switched off — `RollingInterval.Infinite` on both sinks —
+because the day is the directory, not a suffix on a name. Retention is instead a
+sweep of the log root, run once at startup before the file sinks are attached.
 
 | Property | Value |
 |---|---|
-| Roll interval | Daily |
-| Rolled name | The configured name with the date inserted by Serilog |
-| Files kept | `logging.retained_days`, default `30` |
-| Sharing | `shared: true`, so concurrent runs can write the same file |
+| Rolling | Off. One `crypt-escrow.log` and one `events.jsonl` per day directory. |
+| Kept | Day directories dated within `logging.retained_days`, default `30` |
+| Cutoff | Today's local date minus `retained_days` |
+| Also swept | Any `*.log` file sitting loose in the log root whose last-write time is older than the same cutoff |
+| Failure behaviour | Best-effort. A directory that cannot be deleted is skipped and never fails a run. |
+| Sharing | `shared: true` on both sinks, so concurrent runs can write the same files |
+
+A directory in the log root whose name does not parse as `yyyy-MM-dd` is left
+alone. The loose-file sweep exists to clean up the flat layout the previous scheme
+left behind — after one run past the retention window, a machine upgraded from the
+old scheme has no stray root-level logs remaining.
+
+The old flat path `C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log` is
+**not** a supported fallback. Nothing writes there any more, and anything already
+there is deleted once it ages past the window.
 
 ## Levels
 
@@ -52,7 +87,8 @@ checkin escrow --verbose
 
 ## Format
 
-Two sinks with different templates.
+Three sinks. The console and the day log carry rendered text; `events.jsonl` carries
+one JSON object per line.
 
 Console:
 
@@ -60,7 +96,7 @@ Console:
 [HH:mm:ss] [INF] message
 ```
 
-File:
+`crypt-escrow.log`:
 
 ```text
 [yyyy-MM-dd HH:mm:ss] LEVEL message
@@ -69,12 +105,56 @@ File:
 Timestamps are local time. File level names come from a small enricher that pads
 them to a fixed width, giving `DEBUG`, `INFO `, `WARN `, `ERROR`.
 
+## The event stream
+
+`events.jsonl` is the machine-readable half of the same log: one JSON object per
+line, in the field names every managed tool's event stream uses, so a fleet sweep
+reads this tool the same way it reads the rest. It is written by hand rather than by
+Serilog's compact formatter, which emits its own `@t`/`@m`/`@l` names — a different
+contract.
+
+One record, wrapped here for reading but emitted on a single line:
+
+```json
+{"timestamp":"2026-04-11T08:00:04.912-07:00","level":"INFO","event_type":"message","tool":"crypt-escrow","pid":"7412","invocation_id":"6d1f0b1c-2c84-4a0a-9d0e-8f2b4d5c7a31","message":"Key escrowed successfully"}
+```
+
+| Field | Always present | Value |
+|---|---|---|
+| `timestamp` | yes | Local time, `yyyy-MM-ddTHH:mm:ss.fffzzz`, with the UTC offset |
+| `level` | yes | `DEBUG`, `INFO`, `WARN` or `ERROR`. Unpadded, unlike the text log. |
+| `event_type` | yes | `error` when `level` is `ERROR`, otherwise `message` |
+| `tool` | yes | Always `crypt-escrow` |
+| `pid` | yes | Process id of the run |
+| `invocation_id` | yes | A GUID generated once per process |
+| `message` | yes | The rendered message, same text as the day log |
+| `error` | only on an exception | The full exception `ToString()`, newlines escaped |
+
+Every value is a JSON string, including `pid`. There are no nested objects and no
+structured properties beyond these — the message is rendered before it is written.
+Control characters, quotes and backslashes are escaped, so a record is always one
+physical line.
+
+`invocation_id` is the way to pull a single run out of a day that holds many:
+
+```powershell
+Get-Content 'C:\ProgramData\ManagedEncryption\logs\2026-04-11\events.jsonl' |
+  ConvertFrom-Json | Group-Object invocation_id | Sort-Object Name
+```
+
+Every error a day produced, across all runs:
+
+```powershell
+Get-Content 'C:\ProgramData\ManagedEncryption\logs\2026-04-11\events.jsonl' |
+  ConvertFrom-Json | Where-Object event_type -eq 'error'
+```
+
 ## Startup sequence
 
 The logger is built twice. First, console-only at Information (or Debug with `-v`),
 before the config file is read — so a failure to load or parse `config.yaml` is
-still visible. Then the config's logging section is applied and the rolling file
-sink is added.
+still visible. Then the config's logging section is applied, retention runs, and the day log and
+event stream sinks are added.
 
 Consequence: the very first moments of a run, including a "failed to load config"
 warning, appear on the console but may not reach the file.
@@ -218,23 +298,35 @@ body is never logged.
 
 ## Reading the log
 
-Tail the live file:
+Tail today's live file:
 
 ```powershell
-Get-Content 'C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log' -Tail 50 -Wait
+Get-Content "C:\ProgramData\ManagedEncryption\logs\$(Get-Date -Format 'yyyy-MM-dd')\crypt-escrow.log" -Tail 50 -Wait
 ```
 
 Find every escrow success in the retained set:
 
 ```powershell
-Select-String -Path 'C:\ProgramData\ManagedEncryption\logs\*.log' -Pattern 'Key escrowed successfully'
+Select-String -Path 'C:\ProgramData\ManagedEncryption\logs\*\crypt-escrow.log' -Pattern 'Key escrowed successfully'
 ```
 
 Find machines that have TLS validation disabled:
 
 ```powershell
-Select-String -Path 'C:\ProgramData\ManagedEncryption\logs\*.log' -Pattern 'TLS certificate validation disabled'
+Select-String -Path 'C:\ProgramData\ManagedEncryption\logs\*\crypt-escrow.log' -Pattern 'TLS certificate validation disabled'
 ```
+
+The same question against the structured stream, which is what to reach for when the
+answer has to be counted or joined rather than eyeballed:
+
+```powershell
+Get-ChildItem 'C:\ProgramData\ManagedEncryption\logs\*\events.jsonl' |
+  Get-Content | ConvertFrom-Json |
+  Where-Object message -match 'TLS certificate validation disabled'
+```
+
+Note the extra path segment: a glob written against the log root alone now matches
+nothing, because no log sits directly in it.
 
 An environment variable named `CRYPT_LOG_LEVEL` appears in an older deployment note
 in the repo. It is not read by this tool. Use `logging.level` or `--verbose`.

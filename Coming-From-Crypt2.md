@@ -16,7 +16,7 @@ same key store; Windows devices just start appearing in it alongside Macs.
 | LaunchDaemon triggering checkin | Scheduled task running as `SYSTEM` | See [Scheduling](Scheduling) |
 | `Crypt.app` login-window enforcement | Nothing equivalent | This tool escrows; it does not force encryption to be enabled |
 | `/private/var/root/crypt_output.plist` | `C:\ProgramData\ManagedEncryption\escrow.marker` | The local "we escrowed this one" record |
-| macOS unified log / `/var/log/` | `C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log` | See [Logging](Logging) |
+| macOS unified log / `/var/log/` | `C:\ProgramData\ManagedEncryption\logs\<yyyy-MM-dd>\crypt-escrow.log` plus `events.jsonl` | See [Logging](Logging) |
 | Configuration profile / `defaults` domain | Registry policy, environment variables, YAML | See below |
 | `CommonNameForEscrow` | `certificate_subject` / `certificate_thumbprint` | Client certificate for mTLS, resolved from the Windows certificate store |
 | Rotation on key use | Identical | The server sets `rotation_required`; the client acts on it |
