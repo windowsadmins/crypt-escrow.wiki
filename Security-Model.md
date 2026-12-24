@@ -32,15 +32,22 @@ a given key belongs to.
 
 ### On the machine
 
-Everything the tool owns lives in `C:\ProgramData\ManagedEncryption\`.
+The tool's files live in `C:\ProgramData\ManagedEncryption\`.
 
 | File | Contains secrets? | Detail |
 |---|---|---|
 | `escrow.marker` | No | The GUID of the last escrowed protector. A GUID, not a key. |
 | `last_escrow.txt` | No | UTC timestamp of the last successful escrow. |
-| `config.yaml` | **Possibly** | If you configure `auth.api_key` here, the key is in cleartext in this file. |
+| `config.yaml` | Only until migrated | An `auth.api_key` written here is moved to the protected store by the next elevated run. |
 | `logs\<yyyy-MM-dd>\crypt-escrow.log` | No | Recovery passwords are never logged, at any level. |
 | `logs\<yyyy-MM-dd>\events.jsonl` | No | Carries the same rendered messages as the day log, and no more. |
+
+Settings and credentials live in the registry:
+
+| Key | Contents |
+|---|---|
+| `HKLM\SOFTWARE\Crypt\ManagedEncryption\Settings` | Machine settings. Only administrators can write it. |
+| `HKLM\SOFTWARE\Crypt\ManagedEncryption\Secrets` | The API key. Only SYSTEM and Administrators can read or write it. |
 
 **The recovery password itself is never written to disk by this tool.** It is read
 from BitLocker into memory, form-encoded, sent, and dropped when the process exits.
@@ -51,11 +58,20 @@ Windows itself, of course, still holds the key — that is what a BitLocker prot
 *is*. This tool does not change the machine's own exposure; it adds a copy on the
 server.
 
-`C:\ProgramData\ManagedEncryption\` inherits the default `ProgramData` ACL, under
-which standard users can create files but not modify other users' files. If you
-place secrets there — an API key in `config.yaml`, a PFX, a PEM key — tighten the
-ACL on those files yourself. Prefer not putting secrets there at all: policy
-registry values and Credential Manager are better homes, see below.
+### Data folder
+
+The installer locks `C:\ProgramData\ManagedEncryption\`: SYSTEM and Administrators
+have full control, Users read, and nothing is inherited from `ProgramData`. Every run
+as `SYSTEM` repairs that lock. Links inside the folder are removed, and files owned by
+an individual account get Administrators as their owner. On the first lockdown of a
+folder that was open to every user, an entry whose owner cannot be resolved as an
+administrator is moved to `quarantine\<timestamp>` and logged, never deleted.
+
+`config.yaml`, `escrow.marker` and `last_escrow.txt` are used only when the folder is
+locked and no non-administrator can change the file. Links are refused. An untrusted
+file is ignored and the reason is logged.
+
+Nothing secret belongs in this folder, including PEM keys and PFX files.
 
 ### On the server
 
@@ -68,7 +84,7 @@ this page.
 
 The log records the protector GUID, the serial, the machine name, the username, the
 server URL and the outcome. At Debug level it additionally records the raw JSON
-*response* from the server — which contains no key material — and the verify URL,
+*response* from the server — with anything shaped like a recovery password redacted — and the verify URL,
 which contains the serial. It never records the request body.
 
 A log at Debug on a shared machine still discloses which user was logged in when,
@@ -79,18 +95,16 @@ public.
 
 | Secret | Best home | Why |
 |---|---|---|
-| API key | Registry policy value delivered by MDM, or an environment variable | Keeps it out of a file that gets copied around with the config |
+| API key | The protected `Secrets` key | Readable only by SYSTEM and Administrators. Deliver it by MDM policy or `checkin config set server.auth.api_key`; the tool moves it there |
 | Client certificate private key | Windows certificate store | DPAPI-protected, can be marked non-exportable at import, tied to the machine, renewable through your PKI |
 | PFX passphrase | Windows Credential Manager | DPAPI-protected; the tool reads it via `CredReadW` and it never touches YAML, environment variables or the registry |
 | PEM private key | Last resort only | Unencrypted on disk, protected only by the file ACL |
 
 The three mTLS strategies are tried most-secure-first for exactly this reason: a
-deployment that has a store certificate available never falls back to a file. If you
-must use the PEM strategy, restrict the key file to the account the tool runs under:
-
-```cmd
-icacls C:\ProgramData\ManagedEncryption\client.key /inheritance:r /grant:r SYSTEM:R
-```
+deployment that has a store certificate available never falls back to a file. Use the
+certificate store. If a key file is unavoidable, keep it in a folder of your own that
+only SYSTEM and Administrators can access, not in
+`C:\ProgramData\ManagedEncryption`.
 
 Credential Manager entries are per-account. An entry created in an interactive admin
 session is not visible to a `SYSTEM` scheduled task. Provision it in the same
@@ -127,9 +141,9 @@ disk waiting for connectivity.
 | `escrow` | Administrator | Reading a recovery password from a protector requires it |
 | `rotate` | Administrator | Creating and removing protectors requires it |
 | `register-task` | Administrator | Creates a `SYSTEM` task with highest run level |
-| `verify` | None | Only the serial number and a network call |
+| `verify` | None, unless the server requires an API key | Only the serial number and a network call, but a standard user cannot read the stored API key |
 | `config show` | None | Reads config; prints no secrets |
-| `config set` | Effectively Administrator | Writes under `C:\ProgramData\` |
+| `config set` | Administrator | Writes under `HKLM\SOFTWARE\Crypt` |
 
 `escrow` and `rotate` check `WindowsBuiltInRole.Administrator` before doing anything
 and exit `6` if it is missing, rather than half-running.
@@ -184,11 +198,11 @@ importance:
 | Situation | What happens | Why it is safe (or not) |
 |---|---|---|
 | Server unreachable | Three attempts, then exit `3`; nothing cached | No key is written to disk waiting for a retry |
-| Server returns 401/403 | No retries, exit `7` | Avoids hammering an auth-protected endpoint with a key payload |
+| Server returns 401/403 | No retries, exit `7` (`3` from `rotate` and `verify`) | Avoids hammering an auth-protected endpoint with a key payload |
 | mTLS configured but no certificate found | Warning, request proceeds without a certificate | The *server* must reject it. Do not rely on the client to fail closed — configure the server to require client certificates |
 | `SkipCertCheck` enabled | Warning logged, any server certificate accepted | Not safe. Audit for this line in fleet logs |
 | Rotation interrupted after new key escrowed | Old protectors remain | Safe: extra valid recovery keys, never zero |
-| Rotation interrupted before escrow | Nothing removed, nothing escrowed | Safe: state unchanged |
+| Rotation interrupted before escrow | The new protector remains on the volume; nothing is removed | Safe: the previously escrowed protectors are untouched |
 | Interval gate trips while server has no key | Exit `10` for up to `key_escrow_interval_hours` | The marker/verify handshake corrects this on the next eligible run; a low interval shortens the window |
 
 ## Reporting a security issue

@@ -17,7 +17,8 @@ install, x64 and ARM64 native builds.
 A single `checkin escrow` run:
 
 1. Confirms it is elevated. BitLocker key material is not readable otherwise.
-2. Resolves the server URL from CLI → environment → registry policy → YAML.
+2. Resolves the server URL from CLI → registry policy → machine settings →
+   environment → `config.yaml`.
 3. Reads the device serial, the logged-in user and the machine name.
 4. Asks BitLocker for the volume's **RecoveryPassword** protectors and takes the
    first one — its GUID and its 48-digit numerical recovery password.
@@ -54,13 +55,16 @@ The MSI already registers an hourly scheduled task running as `SYSTEM`, so on a
 managed device those first two steps are usually done by policy instead — see
 [Configuration](Configuration) and [Scheduling](Scheduling).
 
+The install also includes [Managed Encryption Escrow](Configuration#managed-encryption-escrow-app),
+a Start menu app for settings, on-demand runs and logs.
+
 ## Contents
 
 | Page | What's in it |
 |---|---|
 | [Installation](Installation) | Supported platforms, MSI / nupkg / zip / build-from-source, verification, uninstall |
 | [CLI Reference](CLI-Reference) | Every command, option, argument and exit code |
-| [Configuration](Configuration) | The four config sources, every key, type and default, worked examples |
+| [Configuration](Configuration) | Setting precedence, every key, type and default, the settings app, worked examples |
 | [Scheduling](Scheduling) | `register-task`, the task it creates, privilege level, management-system alternatives |
 | [Architecture](Architecture) | Components, run order, state on disk, what talks to what |
 | [Server API](Server-API) | The exact Crypt Server contract: endpoints, fields, auth, TLS, retries |

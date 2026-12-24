@@ -118,13 +118,15 @@ checkin verify
 checkin verify --server https://crypt.example.com
 ```
 
-No elevation required — it never touches BitLocker, only the serial number and the
-server. Exit `0` when the server reports the key escrowed (logging the escrow date
-if the server supplied one), exit `2` when it reports not escrowed, exit `3` on any
-failure to reach or parse the server response, exit `4` with no server URL.
+It never touches BitLocker, only the serial number and the server. No elevation is
+needed when the server does not require an API key; a standard user cannot read the
+stored key. Exit `0` when the server reports the key escrowed (logging the escrow
+date if the server supplied one), exit `2` when the server says the key is not
+escrowed or cannot be reached or parsed, exit `3` when the server rejects
+authentication, exit `4` with no server URL.
 
 Note the overloaded meaning of `2` here: for `escrow` it means "no protector on the
-volume", for `verify` it means "server has no record".
+volume", for `verify` it means "no confirmation from the server".
 
 ### `config show`
 
@@ -134,17 +136,17 @@ Print the effective configuration. No elevation required, no network calls.
 checkin config show
 ```
 
-Prints the config file path and whether it exists; effective `server.url`,
-`server.skip_cert_check`, `escrow.auto_rotate` and `escrow.cleanup_old_protectors`;
-any of the four `CRYPT_ESCROW_*` environment variables that are set; and the last
-escrowed protector GUID if one has been recorded.
-
-It does **not** print API keys, certificate settings, the escrow interval, or the
-logging settings.
+Prints the precedence order, the two policy paths, the machine settings path, the
+config file path and whether it exists, then every setting with its effective value
+and the source it came from. The API key shows only as `(set)` or `(not set)`; an
+unelevated run cannot read the protected store. It also lists any file that was
+ignored as untrusted, and the last escrowed protector GUID if one has been recorded.
 
 ### `config set`
 
-Write a value into the YAML config file.
+Write a machine setting to
+`HKLM\SOFTWARE\Crypt\ManagedEncryption\Settings`. The API key goes to the protected
+store. Needs an elevated prompt.
 
 ```text
 checkin config set <key> <value>
@@ -158,15 +160,11 @@ checkin config set server.url https://crypt.example.com
 checkin config set escrow.auto_rotate true
 ```
 
-Only five keys are accepted — `server.url`, `server.verify_ssl`,
-`server.timeout_seconds`, `escrow.auto_rotate`, `escrow.cleanup_old_protectors`.
-Anything else prints `Error: Unknown configuration key: <key>`. The process exits
-`0` either way, including on a parse failure, so do not use `config set` as a gate
-in a deployment script — check the file afterwards instead. Writing the file
-requires permission to `C:\ProgramData\ManagedEncryption\`, which in practice means
-elevation.
-
-See [Configuration](Configuration#checkin-config-set) for the full behaviour.
+Every setting is accepted, as a `section.key` name or as its registry value name; the
+list is in [Configuration](Configuration#checkin-config-set). An unknown key or a bad
+value prints `Error: ...`. The process exits `0` either way, so do not use
+`config set` as a gate in a deployment script — check `config show` afterwards
+instead.
 
 ### `register-task`
 
@@ -194,19 +192,27 @@ Note the alias collision: `-f` means `--force` on `escrow` and `--frequency` on
 
 Full details of the task it creates in [Scheduling](Scheduling).
 
+### `migrate-secrets`
+
+Hidden from `--help`; the installer runs it. It moves any readable copy of the API
+key into the protected store, as every elevated run does at startup, and exits `0`,
+or `4` if it is not elevated or a move failed.
+
 ## Exit codes
 
 | Code | Constant | Meaning |
 |---|---|---|
 | `0` | `Success` | Key escrowed, rotation completed, or `verify` found a key on file |
 | `1` | `BitLockerNotEnabled` | Volume info unavailable, or the volume is fully decrypted |
-| `2` | `NoRecoveryProtector` | No RecoveryPassword protector on the volume; from `verify`, no key on the server |
-| `3` | `NetworkError` | Server unreachable, or all checkin attempts exhausted |
+| `2` | `NoRecoveryProtector` | No RecoveryPassword protector on the volume; from `verify`, no key on the server, or the server could not be reached or parsed |
+| `3` | `NetworkError` | Server unreachable, or all checkin attempts exhausted; an authentication failure in `rotate` or `verify` |
 | `4` | `ConfigurationError` | No server URL, bad `register-task` frequency, insufficient rights for `register-task`, or an unhandled fatal exception |
 | `5` | `RotationFailed` | Could not create a new recovery protector |
 | `6` | `PermissionDenied` | Not running elevated, or BitLocker returned access denied |
-| `7` | `AuthenticationError` | Server returned 401 or 403 |
+| `7` | `AuthenticationError` | `escrow` got 401 or 403 from the server |
 | `10` | `AlreadyEscrowed` | Interval not elapsed, or this protector is already escrowed |
+
+`rotate`, including an automatic rotation, reports authentication failures as `3`.
 
 `3` is the retry-able one. `10` is a success in remediation terms — the machine is
 in the desired state.

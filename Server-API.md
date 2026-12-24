@@ -58,8 +58,8 @@ in the client; the *server* decides when a key is spent.
 | Status | Behaviour |
 |---|---|
 | 2xx | Parse and return the response |
-| 401 | Not retried. Raises an auth error; command exits `7`. Message points at `auth.api_key` / `CRYPT_API_KEY`. |
-| 403 | Not retried. Raises an auth error; command exits `7`. Message points at an invalid API key. |
+| 401 | Not retried. Raises an auth error; `escrow` exits `7`, `rotate` exits `3`. Message points at `auth.api_key` / `CRYPT_API_KEY`. |
+| 403 | Not retried. Raises an auth error; `escrow` exits `7`, `rotate` exits `3`. Message points at an invalid API key. |
 | Any other non-success | Counted as a failed attempt and retried |
 
 ### Retries and backoff
@@ -101,14 +101,13 @@ GET https://crypt.example.com/verify/EXAMPLE0001/recovery_key/
 connection refused, TLS failure, a malformed body — is caught and turned into a
 synthetic `{ escrowed: false, error: "<message>" }` result rather than an exception.
 
-That is why `checkin verify` reports exit `3` for a network failure and exit `2` for
-"server says no": the two are distinguished by the standalone command's own logic,
-not by the client returning different exception types. Inside `escrow`, however, a
+So `checkin verify` exits `2` when the server says the key is not escrowed or cannot
+be reached or parsed, and `3` when the server rejects authentication. Inside `escrow`, however, a
 failed verify is treated as "trust the local marker" and exits `10`.
 
-`verify` is unauthenticated in the sense that it needs no local privilege — no
-elevation, no BitLocker access, only the serial number. It still carries whatever
-API key or client certificate is configured.
+`verify` needs no BitLocker access, only the serial number. It carries whatever API
+key or client certificate is configured, and it needs no elevation only when the
+server does not require an API key.
 
 ## Authentication
 
@@ -135,7 +134,7 @@ handshake. Strategy order, protection characteristics and provisioning steps are
 If `use_mtls` is on and no certificate resolves, the client logs
 `mTLS enabled but no valid certificate found` and proceeds anonymously. A server
 requiring client certificates will then reject the handshake or return 401/403 —
-so a missing certificate shows up as exit `7` or `3`, not as a local failure.
+so a missing certificate shows up as exit `7`, `3` or, from `verify`, `2`, not as a local failure.
 
 The macOS Crypt2 equivalent of the store-based strategy is `CommonNameForEscrow`.
 

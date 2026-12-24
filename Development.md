@@ -9,12 +9,14 @@
 | Optional | Windows SDK `signtool.exe` for code signing |
 | Optional | A code-signing certificate in the Windows certificate store |
 
-Nothing else. The build restores everything from NuGet.
+Publishing the app needs `makepri.exe` from the Windows SDK, and building the MSI
+needs `cimipkg.exe` in `tools\` or on `PATH`. The build restores everything else
+from NuGet.
 
 ## Repo layout
 
 ```text
-src/CryptEscrow/
+src/CryptEscrow/                 the CLI, checkin.exe
   Program.cs                     logger setup, command tree, exit code
   ExitCodes.cs                   the nine exit code constants
   Commands/
@@ -24,19 +26,29 @@ src/CryptEscrow/
     ConfigCommand.cs
     RegisterTaskCommand.cs
   Services/
-    ConfigService.cs             four-source config resolution + state files
     BitLockerService.cs          protector enumeration, creation, removal
     DeviceInfoService.cs         serial, username, machine name
     CryptServerClient.cs         HTTP, auth, retries, response models
     CredentialManager.cs         CredReadW wrapper
+    DataDirectoryGuard.cs        data folder lockdown
     LevelNameEnricher.cs         padded level names for the file log
     EventJsonFormatter.cs        one JSON object per line for events.jsonl
 
+src/CryptEscrow.Core/            shared by the CLI and the app
+  ConfigService.cs               setting precedence + state files
+  SecretStore.cs                 protected API key store
+  TrustedFile.cs                 file trust rules
+  LogLayout.cs                   log paths
+  Gui/                           settings catalogue and other app logic
+
+src/CryptEscrow.App/             Managed Encryption Escrow (WinUI 3)
+
 tests/CryptEscrow.Tests/         xUnit suite
-build/msi/                       WiX 6 project and .wxs
+build/app/Publish-App.ps1        publishes the app and builds resources.pri
 build/nupkg/                     nuspec per architecture
-build/pkg/                       management-system package inputs
-scripts/                         standalone pre/postinstall scripts
+build/pkg/                       package inputs, including pre/postinstall and uninstall
+resources/                       ADMX/ADML policy template
+scripts/preinstall.ps1           standalone preinstall script
 deploy/                          example package manifests
 examples/config.example.yaml     commented config template
 docs/                            Intune CSP/OMA-URI guide
@@ -49,7 +61,7 @@ build.ps1                        local build and packaging driver
 | Package | Why |
 |---|---|
 | `System.CommandLine` (2.0.0-beta4) | Command tree, options, aliases |
-| `YamlDotNet` 16.3.0 | Config file, underscored naming convention |
+| `YamlDotNet` 18.1.2 | Config file, underscored naming convention |
 | `Serilog` 4.2.0 + Console and File sinks 6.0.0 | Logging |
 
 No HTTP library beyond `HttpClient`, no WMI managed dependency — WMI/CIM access is
@@ -73,7 +85,8 @@ AssemblyName          checkin
 reflection-based paths that are handled by the JSON source generator
 (`CryptJsonContext`) and by keeping YAML models simple.
 
-`InternalsVisibleTo` grants `CryptEscrow.Tests` access to the internal test seams.
+`InternalsVisibleTo` grants `CryptEscrow.Tests` access to the internal test seams, and
+`CryptEscrow.Core` grants the CLI and the app access too.
 
 ## Build
 
@@ -127,7 +140,7 @@ packaging.
 
 Nothing about signing is hardcoded — this is a public repo, so certificates are
 discovered from the local certificate store or named explicitly. `signtool.exe` is
-located automatically; `SIGNTOOL_PATH` overrides the search. Multiple timestamp
+located automatically; `SIGNTOOL_PATH` is used when signtool is not on `PATH`. Multiple timestamp
 servers are tried in turn.
 
 ## Tests
@@ -141,7 +154,11 @@ network access. Coverage areas:
 
 | Test file | What it pins down |
 |---|---|
-| `Services/ConfigServiceTests.cs` | The env → registry → YAML priority chain per setting |
+| `Services/ConfigServiceTests.cs` | Setting resolution |
+| `Services/SettingsPrecedenceTests.cs` | Policy → machine settings → environment → YAML |
+| `Services/SecretStoreTests.cs` | The protected store and migration |
+| `Services/TrustedFileTests.cs`, `Services/DataDirectoryGuardTests.cs` | File trust rules and the folder lockdown |
+| `Gui/` | The app's logic and the ADMX template |
 | `Services/CryptServerClientTests.cs` | HTTP behaviour via an injected mock handler: payload fields, headers, status handling |
 | `Services/GetClientCertificateTests.cs` | mTLS strategy ordering and short-circuits |
 | `Services/CredentialManagerTests.cs` | Credential Manager read round-trip |
@@ -154,8 +171,9 @@ test, a self-signed certificate factory, a transient certificate-store entry, an
 Credential Manager writer.
 
 The production seams the tests use — `ConfigService.ConfigPathOverride`,
-`ConfigService.RegistryReaderOverride`, the internal `CryptServerClient` constructor
-taking an `HttpMessageHandler`, and `internal GetClientCertificate` — all default to
+`ConfigService.PolicyReaderOverride` and its settings and file-trust counterparts,
+`SecretStore.LocationsOverride`, the internal `CryptServerClient` constructor taking
+an `HttpMessageHandler`, and `internal GetClientCertificate` — all default to
 null/no-op and have no production effect. Keep it that way: add a seam rather than
 loosening real behaviour to make something testable.
 
@@ -178,8 +196,8 @@ Tests gate the merge. A red CI is a red PR.
 `.github/workflows/release.yml`, triggered by pushing a tag matching `v*`. There is
 no manual dispatch and no release job on `main` — the tag is the trigger.
 
-Version is derived from the tag by stripping the leading `v`. The repo's tags use a
-timestamp scheme, e.g. `v2026.04.11.2308` → version `2026.04.11.2308`.
+Version is derived from the tag by stripping the leading `v`. Tags are
+`vYYYY.MM.DD.HHMM`, and the workflow rejects a version below `2026.9.3.2134`.
 
 The job, on `windows-latest` with a 90-minute timeout and `contents: write`:
 
@@ -187,17 +205,18 @@ The job, on `windows-latest` with a 90-minute timeout and `contents: write`:
 2. Derive the version from `github.ref_name`.
 3. `dotnet restore`.
 4. For each of `win-x64` and `win-arm64`: publish self-contained, single-file,
-   trimmed, with `-p:Version=<version>`, and copy `checkin.exe` to
-   `dist/<arch>/`.
+   trimmed, with `-p:Version=<version>`, copy `checkin.exe` to `dist/<arch>/`, and
+   publish the app to `dist/<arch>/app` with `build/app/Publish-App.ps1`.
 5. Download `cimipkg` from the `windowsadmins/cimian-pkg` releases (zip first, bare
    exe as a fallback) — this is the packaging tool.
 6. For each architecture: stage `payload/` and `scripts/`, substitute `{{VERSION}}`,
    `{{ARCHITECTURE}}` and `${PACKAGE_ID_PREFIX}` into `build/pkg/build-info.yaml`
-   and the pre/postinstall scripts, run `cimipkg` to produce an MSI, and move it to
+   and the preinstall, postinstall and uninstall scripts, run `cimipkg` to produce an MSI, and move it to
    `release/Crypt-<arch>-<version>.msi`.
 7. Run `cimipkg --nupkg` over the same staging to produce
    `release/Crypt-<arch>-<version>.nupkg`.
-8. Zip each binary to `release/checkin-<arch>.zip`.
+8. Zip each install folder to `release/checkin-<arch>.zip`, and `resources/` to
+   `release/Crypt-PolicyTemplates.zip`.
 9. Create the GitHub release with `gh release create`, uploading everything in
    `release/`, with notes assembled from a build-info block, GitHub's
    auto-generated notes, and a signing block.
@@ -205,11 +224,11 @@ The job, on `windows-latest` with a 90-minute timeout and `contents: write`:
 Cutting a release is therefore:
 
 ```powershell
-git tag v2026.04.11.2308
+git tag vYYYY.MM.DD.HHMM
 ```
 
 ```powershell
-git push origin v2026.04.11.2308
+git push origin vYYYY.MM.DD.HHMM
 ```
 
 The `${PACKAGE_ID_PREFIX}` substitution comes from `.env.example` in the repo
@@ -239,21 +258,12 @@ Get-ChildItem -Filter "Crypt-*.msi" | ForEach-Object {
 
 Locally, `build.ps1` handles both steps in the right order.
 
-## MSI internals
+## MSI packaging
 
-`build/msi/Crypt.wxs`, WiX 6 (`WixToolset.Sdk/6.0.1`):
-
-- per-machine scope, `ProgramFiles64Folder\Crypt`
-- one component containing `checkin.exe`, `Bitness="always64"`
-- a system `PATH` environment entry appended, non-permanent
-- a fixed `UpgradeCode` plus `MajorUpgrade` with a downgrade error message
-- a deferred, non-impersonating custom action running
-  `checkin.exe register-task --frequency hourly` after `InstallFiles`, only on a
-  fresh install, with `Return="ignore"`
-
-`Crypt.wixproj` takes `ProductVersion` and `BinDir` as properties. The release
-workflow does not use this project directly — it drives `cimipkg` instead — so
-changes here need testing through `build.ps1 -Msi`.
+`build.ps1 -Msi` and the release workflow both build the MSI with `cimipkg`, from a
+staging folder holding `build-info.yaml`, the payload (`checkin.exe` and the app) and
+the scripts from `build/pkg/`. The preinstall and postinstall scripts run on every
+install and upgrade, and the uninstall script on a standalone uninstall.
 
 ## Conventions
 
@@ -262,13 +272,13 @@ changes here need testing through `build.ps1 -Msi`.
   detection scripts in the field depend on them.
 - **Never log key material.** The recovery password does not go into the log, the
   console, the marker file, or an exception message. The request body is not logged;
-  the response body is, because it contains no secret.
+  the response body is, with anything shaped like a recovery password redacted.
 - **Fail before acting.** Elevation and configuration are checked up front so a
   command either does its whole job or does nothing.
 - **Escrow before destroy.** Any change to rotation must keep the new key escrowed
   before old protectors are removed.
 - **Config resolution is uniform.** New settings follow the same
-  env → registry → YAML helper pattern so Intune CSP delivery works for free.
+  policy → settings → env → YAML helpers so Intune CSP delivery works for free.
 - **XML doc comments carry the history.** Several of them record the bug that
   motivated the current shape (the dated-filename retention failure, the `file_path`
   binding, the
@@ -284,6 +294,5 @@ when you change a flag, a config key, an exit code, or the server contract.
 
 Genuinely useful additions, in rough order: wiring up the three parsed-but-unused
 settings (`validate_key`, `skip_users`, `post_run_command`), honouring
-`server.timeout_seconds` and `server.retry_attempts`, honouring
-`escrow.secret_type`, and widening `config set` to cover the keys it currently
-rejects.
+`server.timeout_seconds` and `server.retry_attempts`, and honouring
+`escrow.secret_type`.

@@ -12,13 +12,14 @@ password is a privileged operation; an unelevated run exits `6` before doing
 anything else. A per-user scheduled task, a logon script in the user context, or a
 management system's user-context script will never work.
 
-`verify` is the exception and can run as any user.
+`verify` is the exception: it can run as any user when the server does not require an
+API key.
 
 ## Built in: `register-task`
 
-The tool registers its own task. This is what the MSI runs as a deferred custom
-action on first install, with `--frequency hourly`, and what the packaging
-postinstall script runs too.
+The tool registers its own task. The package's postinstall script, which the MSI
+runs, calls it with `--frequency hourly`. Every install or upgrade re-registers the
+hourly task, replacing any other frequency you set.
 
 ```powershell
 checkin register-task --frequency hourly
@@ -57,8 +58,7 @@ Key Rotation" as an older deployment note in the repo suggests.
 
 Anything else exits `4` with `Invalid frequency`.
 
-`daily` is the CLI default; the MSI and the packaging postinstall both choose
-`hourly` instead.
+`daily` is the CLI default; the installer chooses `hourly` instead.
 
 ### Frequency versus interval
 

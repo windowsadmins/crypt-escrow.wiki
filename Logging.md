@@ -21,12 +21,11 @@ appends to that day's pair of files. Runs are told apart by the `pid` and
 | Human-readable log | `crypt-escrow.log` |
 | Structured event stream | `events.jsonl` |
 
-`logging.file_path` in `config.yaml` overrides this. It is still given as a full
+The `logging.file_path` setting (`LogFilePath`, `CRYPT_LOG_FILE_PATH`, or YAML) overrides this. It is still given as a full
 path to a file, but only its directory and its file name are used: the directory
 becomes the log root and the file name is placed inside the day directory. So
 `D:\logs\crypt.log` produces `D:\logs\2026-04-11\crypt.log`, with
-`events.jsonl` beside it. There is no environment variable or registry value for
-the log path. The day directory is created at startup if it does not exist.
+`events.jsonl` beside it. The day directory is created at startup if it does not exist.
 
 Do not put a date in `file_path`. The day already lives in the directory name, and
 an earlier version that dated the file name is exactly what broke retention: Serilog
@@ -61,7 +60,8 @@ there is deleted once it ages past the window.
 
 ## Levels
 
-`logging.level` in `config.yaml`, case-insensitive, whitespace trimmed:
+The `logging.level` setting (`LogLevel`, `CRYPT_LOG_LEVEL`, or YAML), case-insensitive,
+whitespace trimmed:
 
 | Configured value | Effective level |
 |---|---|
@@ -153,7 +153,7 @@ Get-Content 'C:\ProgramData\ManagedEncryption\logs\2026-04-11\events.jsonl' |
 
 The logger is built twice. First, console-only at Information (or Debug with `-v`),
 before the config file is read — so a failure to load or parse `config.yaml` is
-still visible. Then the config's logging section is applied, retention runs, and the day log and
+still visible. Then the logging settings are applied, retention runs, and the day log and
 event stream sinks are added.
 
 Consequence: the very first moments of a run, including a "failed to load config"
@@ -251,7 +251,7 @@ Server unreachable — three attempts, then exit `3`:
 [2026-04-11 08:01:50] ERROR Failed to escrow key to Crypt Server
 ```
 
-Rejected by the server — exit `7`, no retries:
+Rejected by the server — exit `7` (`3` from `rotate`), no retries:
 
 ```text
 [2026-04-11 08:00:04] ERROR Authentication failed (401): <server response body>
@@ -280,20 +280,21 @@ Rotation could not create a protector — exit `5`:
 
 At Debug you additionally get the config source of each policy value, the BitLocker
 volume summary, the verify URL, the resolved serial and its source, retry delays,
-and the raw server response body:
+and the server response body, redacted:
 
 ```text
-[2026-04-11 08:00:02] DEBUG Found registry value ServerUrl from GP
+[2026-04-11 08:00:02] DEBUG Found ServerUrl in policy
 [2026-04-11 08:00:03] DEBUG Device serial (ComputerSystemProduct): EXAMPLE0001
 [2026-04-11 08:00:03] DEBUG BitLocker status: FullyEncrypted, Protectors: 1
 [2026-04-11 08:00:03] DEBUG API key authentication configured with header: X-API-Key
 [2026-04-11 08:00:04] DEBUG Server response: {"serial":"EXAMPLE0001","rotation_required":false}
 ```
 
-`Found registry value <name> from GP` / `from MDM` is the fastest way to prove which
-policy path a setting actually came from.
+`Found <name> in policy` / `in MDM policy` / `in machine settings` is the fastest way to
+prove where a setting actually came from.
 
-The server response body is logged, and it contains no key material. The request
+The server response body is logged with anything shaped like a recovery password
+redacted. The request
 body is never logged.
 
 ## Reading the log
@@ -327,6 +328,3 @@ Get-ChildItem 'C:\ProgramData\ManagedEncryption\logs\*\events.jsonl' |
 
 Note the extra path segment: a glob written against the log root alone now matches
 nothing, because no log sits directly in it.
-
-An environment variable named `CRYPT_LOG_LEVEL` appears in an older deployment note
-in the repo. It is not read by this tool. Use `logging.level` or `--verbose`.

@@ -11,7 +11,7 @@ checkin escrow --verbose
 ```
 
 ```powershell
-Get-Content 'C:\ProgramData\ManagedEncryption\logs\crypt-escrow.log' -Tail 50
+Get-Content "C:\ProgramData\ManagedEncryption\logs\$(Get-Date -Format 'yyyy-MM-dd')\crypt-escrow.log" -Tail 50
 ```
 
 Exit code first, log second. The exit code tells you which branch was taken; the log
@@ -22,9 +22,9 @@ tells you why. Full code table in [CLI Reference](CLI-Reference#exit-codes).
 | Code | First thing to check |
 |---|---|
 | `1` | Is the volume actually encrypted? |
-| `2` | Does it have a RecoveryPassword protector? (or, from `verify`, does the server have a record?) |
-| `3` | Can the machine reach the server over 443, and does the chain validate? |
-| `4` | Is a server URL resolvable from any of the four sources? |
+| `2` | Does it have a RecoveryPassword protector? (or, from `verify`, can the server be reached, and does it have a record?) |
+| `3` | Can the machine reach the server over 443, and does the chain validate? (from `rotate` or `verify`, also check authentication) |
+| `4` | Is a server URL resolvable from any source? |
 | `5` | Can BitLocker add a protector on this volume right now? |
 | `6` | Is the process elevated? |
 | `7` | Is the API key or client certificate right? |
@@ -125,18 +125,22 @@ Get-Tpm
 
 ### `No server URL configured` — exit 4
 
-Nothing supplied a URL. Check all four sources in priority order:
+Nothing supplied a URL. Check the sources:
 
 ```powershell
 checkin config show
 ```
 
 ```powershell
-[Environment]::GetEnvironmentVariable('CRYPT_ESCROW_SERVER_URL', 'Machine')
+Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Crypt\ManagedEncryption' -ErrorAction SilentlyContinue
 ```
 
 ```powershell
-Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Crypt\ManagedEncryption' -ErrorAction SilentlyContinue
+Get-ItemProperty -Path 'HKLM:\SOFTWARE\Crypt\ManagedEncryption\Settings' -ErrorAction SilentlyContinue
+```
+
+```powershell
+[Environment]::GetEnvironmentVariable('CRYPT_ESCROW_SERVER_URL', 'Machine')
 ```
 
 ```powershell
@@ -153,28 +157,27 @@ environment is refreshed — a reboot is the reliable way.
 Run with `--verbose` and look for the source line:
 
 ```text
-DEBUG Found registry value ServerUrl from GP
+DEBUG Found ServerUrl in policy
 ```
 
 No such line means the value was not found or its type is unsupported. `REG_SZ`,
 `REG_EXPAND_SZ`, `REG_DWORD` and `REG_QWORD` are read; `REG_BINARY` and
 `REG_MULTI_SZ` are ignored, and an empty string counts as unset.
 
-If the line says `from GP` when you expected `from MDM`, a stale Group Policy value
-is winning — the GP path is checked first.
+The line reads `in policy`, `in MDM policy` or `in machine settings`. If it says
+`in policy` when you expected `in MDM policy`, a stale Group Policy value is winning —
+the Group Policy path is checked first.
 
-If a value is present and correct in the registry but the effective setting is
-different, an environment variable is beating it. Environment beats registry beats
-YAML.
+`config show` names the source of every setting. The order is command line, policy,
+machine settings, environment, `config.yaml`; see
+[Configuration](Configuration#where-settings-come-from).
 
 ### `Unknown configuration key`
 
-`config set` accepts exactly five keys — `server.url`, `server.verify_ssl`,
-`server.timeout_seconds`, `escrow.auto_rotate`, `escrow.cleanup_old_protectors`.
-Everything else, including `escrow.key_escrow_interval_hours` and every
-`server.auth.*` key, must be edited in the YAML file or delivered by policy or
-environment. Note the process still exits `0` after printing the error, so a
-deployment script cannot detect this by exit code.
+`config set` accepts the keys listed in
+[Configuration](Configuration#checkin-config-set). `server.timeout_seconds` is not one
+of them. Note the process still exits `0` after printing the error, so a deployment
+script cannot detect this by exit code.
 
 ### Config file edits have no effect
 
@@ -186,13 +189,19 @@ deployment script cannot detect this by exit code.
   a YAML key — the YAML key is `verify_ssl`.
 - A higher-priority source is winning.
 
-### TLS validation setting seems inverted
+### `Ignoring config file` or `Ignoring escrow marker`
 
-The starter `config.yaml` written by the installer's postinstall script contains
-`server.skip_cert_check: false`, which the model does not bind. It is ignored, and
-`verify_ssl` defaults to `true`, so validation stays on. To turn validation off from
-YAML you must write `verify_ssl: false`. See
-[Configuration](Configuration#tls-validation-key-trap).
+The data folder or the file could be changed by a non-administrator, or is a link, so
+the tool does not use it. The log line gives the reason. Install or repair with the
+package, or let the scheduled task run once as `SYSTEM`, to lock the folder down. See
+[Security Model](Security-Model#data-folder).
+
+### Files moved to `quarantine`
+
+On the first lockdown of a folder that was open to every user, entries whose owner
+could not be resolved as an administrator are moved to
+`C:\ProgramData\ManagedEncryption\quarantine\<timestamp>`. Nothing is deleted. Review
+a quarantined `config.yaml` before putting any of its settings back.
 
 ## Network and TLS
 
@@ -255,15 +264,16 @@ If your users get through a proxy but the scheduled task does not, this is why.
 ### Exit 7 with `401`
 
 No API key was sent, or the server requires one and did not accept what it got.
-Confirm the key is reaching the client:
+Confirm the key is reaching the client, from an elevated prompt:
 
 ```powershell
 checkin escrow --verbose
 ```
 
 Look for `API key authentication configured with header: X-API-Key`. If that line is
-missing, no key resolved — check `CRYPT_API_KEY`, the `ApiKey` policy value, and
-`server.auth.api_key` in YAML.
+missing, no key resolved — check `ApiKey` in `config show`, then the `ApiKey` policy
+value, `CRYPT_API_KEY` and `server.auth.api_key` in YAML. An elevated run moves any of
+these into the protected store.
 
 If your server expects a different header, set `api_key_header` / `CRYPT_API_KEY_HEADER`.
 
@@ -312,7 +322,7 @@ in the context the task runs in.
 
 Strategy 3, PEM: both `client_cert_path` and `client_key_path` must be set and both
 files must exist; a missing one is logged by path. The account running the tool must
-be able to read the key file, which is easy to over-restrict with `icacls`.
+be able to read both files.
 
 ### Certificate found but the handshake still fails
 
@@ -406,7 +416,7 @@ registered a task under a custom name yourself, nothing will clean it up.
 The log is not in `logs\` itself any more — it is in a day directory under it, so
 look in `logs\<yyyy-MM-dd>\`. A `logs\` folder with no day directory at all means
 the process never got that far: check that the binary runs, and look at console
-output. If `logging.file_path` is set to a path the account cannot write, logging
+output. If the log path setting (`logging.file_path`) is set to a path the account cannot write, logging
 fails while the command still runs.
 
 ### A script or collector suddenly finds no logs
@@ -443,7 +453,7 @@ checkin verify --verbose
 | Exit `10` on nearly every run | The interval gate. Expected with an hourly task and a longer interval. |
 | `Server requested key rotation` at WARN | Informational; rotation is a normal lifecycle event. |
 | Exit `10` right after a network blip | Inside `escrow`, a failed verify falls back to trusting the local marker. Deliberate. |
-| Escrowed username is the machine account | A `SYSTEM` run with no interactive session has no `explorer.exe` to attribute. |
+| Escrowed username is `NT AUTHORITY\SYSTEM` | A `SYSTEM` run with no interactive session has no `explorer.exe` to attribute. |
 | Serial starts with `VM-` | Hardware reported a placeholder serial; `MachineGuid` fallback. |
 | Form field named `macname` carries a Windows name | The Crypt Server schema's field name. Not a bug. |
 | `validate_key` / `skip_users` / `post_run_command` do nothing | They parse but no code path consumes them in this version. |

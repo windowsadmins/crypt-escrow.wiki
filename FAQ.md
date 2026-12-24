@@ -42,7 +42,7 @@ any level — including `--verbose`.
 
 Reading a recovery password out of a BitLocker protector is privileged, as is adding
 or removing one. `escrow` and `rotate` check up front and exit `6` rather than
-half-running. `verify` needs nothing — it only sends a serial number.
+half-running. `verify` needs no elevation when the server does not require an API key.
 
 ### Why is the binary called `checkin.exe` when the project is crypt-escrow?
 
@@ -61,8 +61,8 @@ key-age policy and no scheduled rotation in the client.
 ### What happens if rotation is interrupted?
 
 The new key is escrowed *before* any old protector is removed, so an interruption
-leaves the machine with more valid recovery keys than it needs, never fewer. The next
-run's cleanup tidies up.
+leaves the machine with more valid recovery keys than it needs, never fewer. Extra
+protectors stay until the next successful rotation with cleanup on.
 
 ### Almost every run exits `10`. Is something broken?
 
@@ -91,7 +91,7 @@ BIOS serial are both rejected when they read `System Serial Number`,
 The fallback is `VM-<MachineGuid>` from the registry, and after that the machine
 name. Run with `--verbose` to see which source won.
 
-### Why is the escrowed username the machine account?
+### Why is the escrowed username `NT AUTHORITY\SYSTEM`?
 
 Because the run had no interactive session to attribute it to. The username is
 resolved from the owner of `explorer.exe`; a `SYSTEM` scheduled task on a logged-out
@@ -105,7 +105,9 @@ carries the Windows computer name. Not a bug.
 ### Can I use it with an API key instead of client certificates?
 
 Yes. Set `server.auth.api_key` (or `CRYPT_API_KEY`, or the `ApiKey` policy value) and
-it is sent as `X-API-Key` on every request. The header name is configurable. Mutual
+it is sent as `X-API-Key` on every request. The header name is configurable. An
+elevated run moves the key into a registry key only SYSTEM and Administrators can
+read ([details](Configuration#api-key-storage)). Mutual
 TLS is the stronger option — it lets the server refuse to talk to unenrolled devices
 at all — but an API key is simpler to deploy.
 
@@ -138,18 +140,16 @@ listed as open work in [Development](Development#contributing).
 
 ### Why does `config set` reject most of my keys?
 
-It only understands five: `server.url`, `server.verify_ssl`,
-`server.timeout_seconds`, `escrow.auto_rotate`, `escrow.cleanup_old_protectors`.
-Everything else — including the escrow interval and all of `server.auth.*` — must be
-edited in the YAML file or delivered by policy or environment variable. Note it exits
-`0` even when it rejects a key, so do not use it as a gate in a script.
+It accepts every setting, listed in
+[Configuration](Configuration#checkin-config-set), and needs an elevated prompt.
+`server.timeout_seconds` is not accepted. Note it exits `0` even when it rejects a
+key, so do not use it as a gate in a script.
 
 ### My Intune policy is set but the client ignores it.
 
-Environment variables beat registry policy. Check for a machine-scoped
-`CRYPT_*` variable left over from an earlier deployment, and run with `--verbose` to
-see the `Found registry value <name> from GP` / `from MDM` line that proves which
-source won.
+Policy beats machine settings, environment variables and `config.yaml`; only a
+command-line option overrides it. Run `checkin config show` to see the source of each
+setting, and `--verbose` for the `Found <name> in policy` / `in MDM policy` lines.
 
 ### Are the GitHub release binaries signed?
 
@@ -160,7 +160,8 @@ need it.
 
 ### Does uninstalling remove the escrowed keys?
 
-No. Uninstall removes the binary and the `PATH` entry. It leaves the scheduled task,
+No. Uninstall removes the installed files and the Start menu shortcut. It leaves the
+`PATH` entry, the scheduled task, `HKLM\SOFTWARE\Crypt`,
 `C:\ProgramData\ManagedEncryption\`, the BitLocker protectors on the volume, and
 every key already on the server. [Installation](Installation#uninstall) has the
 cleanup commands.

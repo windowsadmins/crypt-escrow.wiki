@@ -7,12 +7,19 @@ trimmed with `TrimMode=partial` for `win-x64` and `win-arm64`). No service, no
 daemon, no agent process: it is a short-lived command that the Task Scheduler or a
 management system invokes, does one job, and exits with a meaningful code.
 
-There are five source files that matter, plus five commands that orchestrate them.
+The code is in three projects: the CLI (`CryptEscrow`), a shared library
+(`CryptEscrow.Core`) and the [Managed Encryption Escrow](Configuration#managed-encryption-escrow-app)
+app (`CryptEscrow.App`), which is installed beside `checkin.exe`. Five commands
+orchestrate these components.
 
 | Component | Responsibility |
 |---|---|
 | `Program` | Logger setup, command-line parsing, dispatch, exit code |
-| `ConfigService` | Resolve every setting across CLI → env → registry → YAML; own the state files |
+| `ConfigService` | Resolve every setting across CLI → policy → machine settings → environment → YAML; own the state files (Core) |
+| `SecretStore` | Keep the API key in the protected registry key and migrate readable copies into it (Core) |
+| `TrustedFile` | Decide whether a file under `ProgramData` may be trusted (Core) |
+| `LogLayout` | Where the log lives, shared with the app (Core) |
+| `DataDirectoryGuard` | Lock down the data folder on every `SYSTEM` run |
 | `BitLockerService` | Talk to BitLocker; enumerate, create and remove RecoveryPassword protectors; elevation check |
 | `DeviceInfoService` | Serial number, logged-in user, machine name |
 | `CryptServerClient` | HTTP to Crypt Server; auth; retries; response models |
@@ -89,11 +96,12 @@ Everything the tool owns is under `C:\ProgramData\ManagedEncryption\`.
 
 | Path | Written by | Contents |
 |---|---|---|
-| `config.yaml` | installer postinstall, `config set` | Settings. Absent by default; absence is not an error. |
+| `config.yaml` | you | Optional, lowest-priority settings. Nothing creates it; absence is not an error. |
 | `escrow.marker` | `escrow`, `rotate` | The GUID of the last successfully escrowed protector. Plain text, one line. **No key material.** |
 | `last_escrow.txt` | `escrow`, `rotate` | UTC timestamp of the last successful escrow, ISO 8601 round-trip format. |
 | `logs\<yyyy-MM-dd>\crypt-escrow.log` | every run | The day's rendered log. Every run that day appends to it. |
 | `logs\<yyyy-MM-dd>\events.jsonl` | every run | The day's structured event stream, one JSON object per line. |
+| `quarantine\<timestamp>\` | first lockdown | Entries set aside because their owner could not be resolved as an administrator. |
 
 Retention deletes whole day directories older than 30 days by default, and sweeps
 any loose `*.log` left in `logs\` by the previous flat layout. See
@@ -146,10 +154,10 @@ placeholder strings `System Serial Number`, `To Be Filled By O.E.M.` or
 `Default string` — which is exactly what most hypervisors and some whitebox
 hardware report, hence the `VM-` fallback.
 
-Each PowerShell probe has a 5-second wait. The username is the owner of the running
+The username is the owner of the running
 `explorer.exe` (`DOMAIN\user` where a domain is present), falling back to the
 identity of the current process — which for a `SYSTEM` scheduled task with no
-interactive session means the escrowed username will be the machine account.
+interactive session means the escrowed username will be `NT AUTHORITY\SYSTEM`.
 
 ## The HTTP client
 
@@ -176,14 +184,16 @@ the directory. See [Logging](Logging).
 
 ## Test seams
 
-The production code carries three deliberate seams, all defaulting to null/no-op,
-used by the xUnit suite:
+The production code carries deliberate seams, all defaulting to null/no-op, used by
+the xUnit suite:
 
 | Seam | Purpose |
 |---|---|
 | `ConfigService.ConfigPathOverride` | Point config and marker files at a temp directory |
-| `ConfigService.RegistryReaderOverride` | Redirect policy reads to an HKCU key so tests need no admin |
+| `ConfigService.PolicyReaderOverride`, `SettingsReaderOverride`, `SettingsWriterOverride`, `SettingsRemoverOverride` | Redirect policy and machine settings access so tests need no admin |
+| `ConfigService.FileTrustOverride` | Replace the file permission check |
+| `SecretStore.LocationsOverride`, `MachineEnvironmentReader`, `MachineEnvironmentClearer` | Redirect the protected store and the machine environment |
 | `CryptServerClient(string, HttpMessageHandler, AuthConfig?)` | Inject a mock handler, bypassing the TLS stack |
 
 `GetClientCertificate` is `internal` rather than `private` for the same reason.
-`InternalsVisibleTo` grants access to `CryptEscrow.Tests` only.
+`CryptEscrow.Core` grants internal access to the tests, the CLI and the app.

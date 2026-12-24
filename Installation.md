@@ -11,18 +11,20 @@
 | Drive state | BitLocker enabled on the target volume with a **RecoveryPassword** protector |
 | Network | HTTPS to the Crypt Server |
 
-`verify` and `config show` do not require elevation; every other command does. See
+`config show` does not require elevation, and neither does `verify` when the server
+requires no API key; every other command does. See
 [Security Model](Security-Model) for why.
 
 ## What the release contains
 
-Each tag build (`v*`) publishes, per architecture:
+Each tag build (`v*`) publishes:
 
 | Artifact | Contents |
 |---|---|
 | `Crypt-x64-<version>.msi`, `Crypt-arm64-<version>.msi` | Machine-wide installer |
 | `Crypt-x64-<version>.nupkg`, `Crypt-arm64-<version>.nupkg` | NuGet-format package of the same payload |
-| `checkin-x64.zip`, `checkin-arm64.zip` | Just the `checkin.exe` binary |
+| `checkin-x64.zip`, `checkin-arm64.zip` | The whole install folder: `checkin.exe`, `Managed Encryption Escrow.exe`, `resources.pri` and the Windows App SDK runtime |
+| `Crypt-PolicyTemplates.zip` | The ADMX/ADML policy template (one for both architectures) |
 
 **Release artifacts are unsigned.** The GitHub Actions release job builds on a
 hosted runner with no code-signing certificate, and the release notes say so
@@ -35,30 +37,31 @@ There is no winget manifest and no Chocolatey listing in this repo.
 
 ## Install: MSI
 
-The MSI installs per-machine into `C:\Program Files\Crypt\`, appends that directory
-to the system `PATH`, and runs `checkin.exe register-task --frequency hourly` as a
-deferred custom action on first install (`Return="ignore"`, so a failure there does
-not fail the install).
+The MSI installs per-machine into `C:\Program Files\Crypt\`. It is built by
+`cimipkg` and runs the package's preinstall and postinstall scripts on every install
+and upgrade. The postinstall appends the folder to the system `PATH`, adds the Start
+menu shortcut and registers the hourly task; see
+[below](#install-management-system-package) for the full list. Every install or
+upgrade re-registers that task, replacing any other frequency you set.
 
 ```powershell
 msiexec /i Crypt-x64-<version>.msi /qn /norestart
 ```
 
-The package carries a fixed `UpgradeCode` and a `MajorUpgrade` element, so
-installing a newer MSI over an older one upgrades in place. Installing an *older*
-version over a newer one is blocked with "A newer version of Crypt is already
-installed."
+Installing any version, older or newer, replaces the installed one.
 
 ## Install: zip
 
-Unpack `checkin-<arch>.zip` and drop `checkin.exe` wherever you keep tools. Nothing
-else is needed to run it, but you then own the pieces the MSI would have done for
-you:
+Unpack `checkin-<arch>.zip` into a folder only administrators can write, such as
+`C:\Program Files\Crypt`, and keep the files together. Nothing else is needed to run
+it, but you then own the pieces the installer would have done for you:
 
 - adding the directory to `PATH`
-- creating `C:\ProgramData\ManagedEncryption\` and its `logs\` subdirectory
-  (the tool creates the log directory itself on first run)
+- creating a Start menu shortcut for the app
 - registering the scheduled task — see [Scheduling](Scheduling)
+
+The first run as `SYSTEM` locks down `C:\ProgramData\ManagedEncryption\`. Until that
+folder is locked, a `config.yaml`, escrow marker or timestamp in it is ignored.
 
 ## Install: management system package
 
@@ -67,20 +70,19 @@ The repo ships packaging inputs for a Cimian-style `.pkg` under `build/pkg/`
 manifests under `deploy/`. The install location is `C:\Program Files\Crypt`.
 
 The bundled `preinstall.ps1` checks for a TPM (informational only — it does not
-block install) and unregisters any existing scheduled task whose name matches
-`Crypt*`.
+block install), unregisters any existing scheduled task whose name matches `Crypt*`
+and closes the app.
 
 The bundled `postinstall.ps1`:
 
 - appends `C:\Program Files\Crypt` to the machine `PATH`
-- creates `C:\ProgramData\ManagedEncryption\` and `...\logs\`
-- if the machine-scoped environment variable `CRYPT_ESCROW_SERVER_URL` is set **and**
-  no `config.yaml` exists yet, writes a starter `config.yaml`
+- creates and locks `C:\ProgramData\ManagedEncryption\` and `...\logs\`
+- copies the machine environment variable `CRYPT_ESCROW_SERVER_URL`, if set, into the
+  machine settings key unless a URL is already there
+- creates the protected `Secrets` registry key, and fails the install if it cannot
+- adds the Start menu shortcut for Managed Encryption Escrow
 - registers the hourly scheduled task
-
-One caveat on that generated starter config: it writes a `server.skip_cert_check`
-key, which the YAML model does not have. The YAML key that controls TLS validation
-is `server.verify_ssl`. See [Configuration](Configuration#tls-validation-key-trap).
+- moves any readable API key into the protected store
 
 ## Verify the install
 
@@ -92,10 +94,9 @@ checkin --help
 checkin config show
 ```
 
-`config show` prints the resolved config file path, whether that file exists, the
-effective server URL, `skip_cert_check`, `auto_rotate` and `cleanup_old_protectors`,
-any set `CRYPT_ESCROW_*` environment variables, and the last escrowed protector GUID
-if one has been recorded.
+`config show` prints every setting with its effective value and source, the API key
+only as `(set)` or `(not set)`, any ignored files, and the last escrowed protector
+GUID if one has been recorded.
 
 To confirm the scheduled task exists:
 
@@ -117,8 +118,11 @@ If that returns nothing, `checkin escrow` will exit `2`.
 msiexec /x Crypt-x64-<version>.msi /qn /norestart
 ```
 
-Uninstalling removes the binary and the `PATH` entry. It does **not** remove:
+Uninstall removes the installed files and the Start menu shortcut. It does **not**
+remove:
 
+- the `PATH` entry
+- `HKLM\SOFTWARE\Crypt` — machine settings and the stored API key
 - the scheduled task `CryptEscrow - BitLocker Key Sync`
 - `C:\ProgramData\ManagedEncryption\` — config, escrow marker, timestamp, logs
 
@@ -130,6 +134,10 @@ Unregister-ScheduledTask -TaskName "CryptEscrow - BitLocker Key Sync" -Confirm:$
 
 ```powershell
 Remove-Item -Recurse -Force 'C:\ProgramData\ManagedEncryption'
+```
+
+```powershell
+Remove-Item -Recurse -Force 'HKLM:\SOFTWARE\Crypt\ManagedEncryption'
 ```
 
 Uninstalling does not touch BitLocker. Recovery protectors created by `rotate` stay

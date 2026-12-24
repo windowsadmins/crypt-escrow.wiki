@@ -17,7 +17,7 @@ same key store; Windows devices just start appearing in it alongside Macs.
 | `Crypt.app` login-window enforcement | Nothing equivalent | This tool escrows; it does not force encryption to be enabled |
 | `/private/var/root/crypt_output.plist` | `C:\ProgramData\ManagedEncryption\escrow.marker` | The local "we escrowed this one" record |
 | macOS unified log / `/var/log/` | `C:\ProgramData\ManagedEncryption\logs\<yyyy-MM-dd>\crypt-escrow.log` plus `events.jsonl` | See [Logging](Logging) |
-| Configuration profile / `defaults` domain | Registry policy, environment variables, YAML | See below |
+| Configuration profile / `defaults` domain | Registry policy, machine settings, environment variables, YAML | See below |
 | `CommonNameForEscrow` | `certificate_subject` / `certificate_thumbprint` | Client certificate for mTLS, resolved from the Windows certificate store |
 | Rotation on key use | Identical | The server sets `rotation_required`; the client acts on it |
 
@@ -61,8 +61,9 @@ Practical translations of Crypt2 habits:
 ## Settings: profile keys versus Windows configuration
 
 Crypt2 is configured through a configuration profile or `defaults` in a preference
-domain. There is no equivalent single mechanism on Windows, so this tool reads four
-sources in priority order — CLI, environment variable, registry policy, YAML file.
+domain. There is no equivalent single mechanism on Windows, so this tool reads
+several sources in priority order — CLI, registry policy, machine settings,
+environment variable, YAML file.
 Registry policy delivered by MDM is the closest analogue to a configuration profile.
 
 | Crypt2 preference | Here | Delivery |
