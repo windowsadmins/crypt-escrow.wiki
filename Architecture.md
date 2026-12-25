@@ -54,7 +54,7 @@ flowchart TD
     H -- yes --> I[GET /verify/serial/type/]
     I -- escrowed --> I1[exit 10]
     I -- 401/403 --> I2[exit 7]
-    I -- other error --> I3[exit 10 trust marker]
+    I -- other error --> J
     I -- not escrowed --> J
     J -- 401/403 --> J1[exit 7]
     J -- all retries failed --> J2[exit 3]
@@ -78,6 +78,7 @@ flowchart TD
     D --> E[Add-BitLockerKeyProtector -RecoveryPasswordProtector]
     E -- failed --> E1[exit 5]
     E --> F[POST new key to /checkin/]
+    F -- 401/403 --> F2[exit 7]
     F -- server error --> F1[exit 3]
     F --> G[Write marker + timestamp]
     G --> H{--cleanup?}

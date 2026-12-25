@@ -12,7 +12,7 @@
 | Network | HTTPS to the Crypt Server |
 
 `config show` does not require elevation, and neither does `verify` when the server
-requires no API key; every other command does. See
+requires no API key and no restricted client key file; every other command does. See
 [Security Model](Security-Model) for why.
 
 ## What the release contains

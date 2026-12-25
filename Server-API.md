@@ -58,8 +58,8 @@ in the client; the *server* decides when a key is spent.
 | Status | Behaviour |
 |---|---|
 | 2xx | Parse and return the response |
-| 401 | Not retried. Raises an auth error; `escrow` exits `7`, `rotate` exits `3`. Message points at `auth.api_key` / `CRYPT_API_KEY`. |
-| 403 | Not retried. Raises an auth error; `escrow` exits `7`, `rotate` exits `3`. Message points at an invalid API key. |
+| 401 | Not retried. Raises an auth error; `escrow` and `rotate` exit `7`. Message points at `auth.api_key` / `CRYPT_API_KEY`. |
+| 403 | Not retried. Raises an auth error; `escrow` and `rotate` exit `7`. Message points at an invalid API key. |
 | Any other non-success | Counted as a failed attempt and retried |
 
 ### Retries and backoff
@@ -97,17 +97,19 @@ GET https://crypt.example.com/verify/EXAMPLE0001/recovery_key/
 
 ### Status handling
 
-401 and 403 raise an auth error, same as checkin. Any other failure — DNS,
-connection refused, TLS failure, a malformed body — is caught and turned into a
-synthetic `{ escrowed: false, error: "<message>" }` result rather than an exception.
+401 and 403 raise an auth error, same as checkin. A 404, which Crypt Server returns
+for a device it has no record of, means not escrowed. Any other failure — DNS,
+connection refused, TLS failure, another error status, a malformed body — is raised
+as an error, never read as "not escrowed".
 
-So `checkin verify` exits `2` when the server says the key is not escrowed or cannot
-be reached or parsed, and `3` when the server rejects authentication. Inside `escrow`, however, a
-failed verify is treated as "trust the local marker" and exits `10`.
+So `checkin verify` exits `2` when the server says the key is not escrowed, `3` when
+it cannot be reached or gives no usable answer, and `7` when it rejects
+authentication. Inside `escrow`, a verify that cannot confirm the key is followed by
+sending it again.
 
 `verify` needs no BitLocker access, only the serial number. It carries whatever API
-key or client certificate is configured, and it needs no elevation only when the
-server does not require an API key.
+key or client certificate is configured, and it needs elevation when the server
+requires an API key or the client key is a file a standard user cannot read.
 
 ## Authentication
 
@@ -134,7 +136,7 @@ handshake. Strategy order, protection characteristics and provisioning steps are
 If `use_mtls` is on and no certificate resolves, the client logs
 `mTLS enabled but no valid certificate found` and proceeds anonymously. A server
 requiring client certificates will then reject the handshake or return 401/403 —
-so a missing certificate shows up as exit `7`, `3` or, from `verify`, `2`, not as a local failure.
+so a missing certificate shows up as exit `7` or `3`, not as a local failure.
 
 The macOS Crypt2 equivalent of the store-based strategy is `CommonNameForEscrow`.
 

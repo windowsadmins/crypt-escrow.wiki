@@ -61,7 +61,9 @@ server.
 ### Data folder
 
 The installer locks `C:\ProgramData\ManagedEncryption\`: SYSTEM and Administrators
-have full control, Users read, and nothing is inherited from `ProgramData`. Every run
+have full control, Users read, and nothing is inherited from `ProgramData`. Key files
+(`.pfx`, `.p12`, `.pem`, `.key`) are restricted to SYSTEM and Administrators, and the
+installer never widens who can read a file that had its own permissions. Every run
 as `SYSTEM` repairs that lock. Links inside the folder are removed, and files owned by
 an individual account get Administrators as their owner. On the first lockdown of a
 folder that was open to every user, an entry whose owner cannot be resolved as an
@@ -71,7 +73,8 @@ administrator is moved to `quarantine\<timestamp>` and logged, never deleted.
 locked and no non-administrator can change the file. Links are refused. An untrusted
 file is ignored and the reason is logged.
 
-Nothing secret belongs in this folder, including PEM keys and PFX files.
+Nothing secret belongs in this folder, including PEM keys and PFX files. A client key
+that has been stored as a file here should be reissued.
 
 ### On the server
 
@@ -141,7 +144,7 @@ disk waiting for connectivity.
 | `escrow` | Administrator | Reading a recovery password from a protector requires it |
 | `rotate` | Administrator | Creating and removing protectors requires it |
 | `register-task` | Administrator | Creates a `SYSTEM` task with highest run level |
-| `verify` | None, unless the server requires an API key | Only the serial number and a network call, but a standard user cannot read the stored API key |
+| `verify` | None, unless the server requires an API key or a restricted key file | Only the serial number and a network call, but a standard user cannot read the stored API key or a locked-down client key |
 | `config show` | None | Reads config; prints no secrets |
 | `config set` | Administrator | Writes under `HKLM\SOFTWARE\Crypt` |
 
@@ -198,7 +201,7 @@ importance:
 | Situation | What happens | Why it is safe (or not) |
 |---|---|---|
 | Server unreachable | Three attempts, then exit `3`; nothing cached | No key is written to disk waiting for a retry |
-| Server returns 401/403 | No retries, exit `7` (`3` from `rotate` and `verify`) | Avoids hammering an auth-protected endpoint with a key payload |
+| Server returns 401/403 | No retries, exit `7` | Avoids hammering an auth-protected endpoint with a key payload |
 | mTLS configured but no certificate found | Warning, request proceeds without a certificate | The *server* must reject it. Do not rely on the client to fail closed — configure the server to require client certificates |
 | `SkipCertCheck` enabled | Warning logged, any server certificate accepted | Not safe. Audit for this line in fleet logs |
 | Rotation interrupted after new key escrowed | Old protectors remain | Safe: extra valid recovery keys, never zero |

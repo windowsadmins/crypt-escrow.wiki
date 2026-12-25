@@ -251,7 +251,7 @@ Server unreachable — three attempts, then exit `3`:
 [2026-04-11 08:01:50] ERROR Failed to escrow key to Crypt Server
 ```
 
-Rejected by the server — exit `7` (`3` from `rotate`), no retries:
+Rejected by the server — exit `7`, no retries:
 
 ```text
 [2026-04-11 08:00:04] ERROR Authentication failed (401): <server response body>

@@ -22,8 +22,8 @@ tells you why. Full code table in [CLI Reference](CLI-Reference#exit-codes).
 | Code | First thing to check |
 |---|---|
 | `1` | Is the volume actually encrypted? |
-| `2` | Does it have a RecoveryPassword protector? (or, from `verify`, can the server be reached, and does it have a record?) |
-| `3` | Can the machine reach the server over 443, and does the chain validate? (from `rotate` or `verify`, also check authentication) |
+| `2` | Does it have a RecoveryPassword protector? (or, from `verify`, does the server have a record?) |
+| `3` | Can the machine reach the server over 443, and does the chain validate? |
 | `4` | Is a server URL resolvable from any source? |
 | `5` | Can BitLocker add a protector on this volume right now? |
 | `6` | Is the process elevated? |
@@ -452,7 +452,6 @@ checkin verify --verbose
 |---|---|
 | Exit `10` on nearly every run | The interval gate. Expected with an hourly task and a longer interval. |
 | `Server requested key rotation` at WARN | Informational; rotation is a normal lifecycle event. |
-| Exit `10` right after a network blip | Inside `escrow`, a failed verify falls back to trusting the local marker. Deliberate. |
 | Escrowed username is `NT AUTHORITY\SYSTEM` | A `SYSTEM` run with no interactive session has no `explorer.exe` to attribute. |
 | Serial starts with `VM-` | Hardware reported a placeholder serial; `MachineGuid` fallback. |
 | Form field named `macname` carries a Windows name | The Crypt Server schema's field name. Not a bug. |

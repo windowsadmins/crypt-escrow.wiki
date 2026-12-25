@@ -42,7 +42,7 @@ any level — including `--verbose`.
 
 Reading a recovery password out of a BitLocker protector is privileged, as is adding
 or removing one. `escrow` and `rotate` check up front and exit `6` rather than
-half-running. `verify` needs no elevation when the server does not require an API key.
+half-running. `verify` needs no elevation when the server requires no API key and no restricted key file.
 
 ### Why is the binary called `checkin.exe` when the project is crypt-escrow?
 

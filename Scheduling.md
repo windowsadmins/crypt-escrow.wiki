@@ -13,7 +13,7 @@ anything else. A per-user scheduled task, a logon script in the user context, or
 management system's user-context script will never work.
 
 `verify` is the exception: it can run as any user when the server does not require an
-API key.
+API key or a client key file that user cannot read.
 
 ## Built in: `register-task`
 

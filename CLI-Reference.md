@@ -58,7 +58,8 @@ Order of operations:
 6. **Marker gate**, skipped by `--force`. If the recorded protector GUID equals the
    current one, ask the server. Server says escrowed → exit `10`. Server says no →
    fall through and re-escrow. Server returns an auth error → exit `7`. Any other
-   error contacting the server → log a warning, trust the local marker, exit `10`.
+   error contacting the server → log a warning and send the key; if the server is
+   still unavailable, exit `3`.
 7. **POST** the key to `/checkin/`.
 8. **Persist** the protector GUID and a UTC timestamp.
 9. **Rotation.** If the response carries `rotation_required` and `auto_rotate` is
@@ -119,14 +120,15 @@ checkin verify --server https://crypt.example.com
 ```
 
 It never touches BitLocker, only the serial number and the server. No elevation is
-needed when the server does not require an API key; a standard user cannot read the
-stored key. Exit `0` when the server reports the key escrowed (logging the escrow
-date if the server supplied one), exit `2` when the server says the key is not
-escrowed or cannot be reached or parsed, exit `3` when the server rejects
+needed unless the server requires an API key or a client key file that a standard user
+cannot read, such as one in the data folder. Exit `0` when the server reports the key
+escrowed (logging the escrow date if the server supplied one), exit `2` when the server
+says the key is not escrowed or has no record of the device, exit `3` when it cannot be
+reached or returns an error or an unreadable answer, exit `7` when it rejects
 authentication, exit `4` with no server URL.
 
 Note the overloaded meaning of `2` here: for `escrow` it means "no protector on the
-volume", for `verify` it means "no confirmation from the server".
+volume", for `verify` it means "the server has no key".
 
 ### `config show`
 
@@ -204,15 +206,13 @@ or `4` if it is not elevated or a move failed.
 |---|---|---|
 | `0` | `Success` | Key escrowed, rotation completed, or `verify` found a key on file |
 | `1` | `BitLockerNotEnabled` | Volume info unavailable, or the volume is fully decrypted |
-| `2` | `NoRecoveryProtector` | No RecoveryPassword protector on the volume; from `verify`, no key on the server, or the server could not be reached or parsed |
-| `3` | `NetworkError` | Server unreachable, or all checkin attempts exhausted; an authentication failure in `rotate` or `verify` |
+| `2` | `NoRecoveryProtector` | No RecoveryPassword protector on the volume; from `verify`, no key on the server |
+| `3` | `NetworkError` | Server unreachable or returned an error, or all checkin attempts exhausted |
 | `4` | `ConfigurationError` | No server URL, bad `register-task` frequency, insufficient rights for `register-task`, or an unhandled fatal exception |
 | `5` | `RotationFailed` | Could not create a new recovery protector |
 | `6` | `PermissionDenied` | Not running elevated, or BitLocker returned access denied |
-| `7` | `AuthenticationError` | `escrow` got 401 or 403 from the server |
+| `7` | `AuthenticationError` | `escrow`, `rotate` or `verify` got 401 or 403 from the server |
 | `10` | `AlreadyEscrowed` | Interval not elapsed, or this protector is already escrowed |
-
-`rotate`, including an automatic rotation, reports authentication failures as `3`.
 
 `3` is the retry-able one. `10` is a success in remediation terms — the machine is
 in the desired state.
